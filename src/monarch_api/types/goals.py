@@ -14,7 +14,6 @@ from monarch_api.types.transactions import (
 class GoalType(str, Enum):
     CUSTOM = "custom"
     SAVINGS = "savings"
-    DEBT = "debt"
     ASSET = "asset"
     EMERGENCY_FUND = "emergency_fund"
     HOME = "home"
@@ -42,6 +41,134 @@ class GoalEventType(str, Enum):
     SPENDING = "spending"
     TRANSACTION_ADJUSTMENT = "transaction_adjustment"
     WITHDRAWAL = "withdrawal"
+
+
+class DebtPaydownMethod(str, Enum):
+    PLANNED = "planned"
+    AVALANCHE = "avalanche"
+    SNOWBALL = "snowball"
+
+
+@dataclass(slots=True)
+class DebtPaydownAccount:
+    id: str
+    name: str
+    account_type: str | None = None
+    balance: float | None = None
+    apr: float | None = None
+    interest_rate: float | None = None
+    minimum_payment: float | None = None
+    planned_payment: float | None = None
+    exclude_from_debt_paydown: bool = False
+    skip_paydown_budget: bool | None = None
+    is_projected: bool = False
+    principal: float | None = None
+    projected_interest: float | None = None
+    projected_total: float | None = None
+    debt_free_date: str | None = None
+
+    @property
+    def missing_details(self) -> list[str]:
+        """Account fields Monarch asks for when setting up a projection."""
+        missing = []
+        if self.account_type == "credit":
+            if self.apr is None:
+                missing.append("apr")
+        elif self.interest_rate is None:
+            missing.append("interest_rate")
+        if self.minimum_payment is None and self.planned_payment is None:
+            missing.append("minimum_payment")
+        return missing
+
+    @classmethod
+    def from_api(
+        cls, account: JsonDict, projection: JsonDict | None
+    ) -> DebtPaydownAccount:
+        estimates = projection or {}
+        return cls(
+            id=str(account["id"]),
+            name=str(account.get("displayName") or ""),
+            account_type=_dict(account.get("type")).get("name"),
+            balance=_float(account.get("displayBalance")),
+            apr=_float(account.get("apr")),
+            interest_rate=_float(account.get("interestRate")),
+            minimum_payment=_float(account.get("minimumPayment")),
+            planned_payment=_float(account.get("plannedPayment")),
+            exclude_from_debt_paydown=bool(account.get("excludeFromDebtPaydown")),
+            skip_paydown_budget=account.get("hideInBudget"),
+            is_projected=projection is not None,
+            principal=_float(estimates.get("principal")),
+            projected_interest=_float(estimates.get("projectedInterest")),
+            projected_total=_float(estimates.get("projectedTotal")),
+            debt_free_date=estimates.get("debtFreeDate"),
+        )
+
+
+@dataclass(slots=True)
+class DebtPaydownPlan:
+    method: DebtPaydownMethod
+    accounts: list[DebtPaydownAccount]
+    additional_monthly_payment: float | None = None
+    additional_one_time_payment: float | None = None
+    current_principal: float | None = None
+    projected_interest: float | None = None
+    projected_total: float | None = None
+    debt_free_date: str | None = None
+    baseline_interest: float | None = None
+    baseline_total: float | None = None
+    baseline_debt_free_date: str | None = None
+    forecast_limit_years: int | None = None
+    raw: JsonDict | None = None
+
+    @property
+    def interest_saved(self) -> float | None:
+        if self.baseline_interest is None or self.projected_interest is None:
+            return None
+        return round(self.baseline_interest - self.projected_interest, 2)
+
+    @classmethod
+    def from_api(
+        cls,
+        data: JsonDict,
+        *,
+        method: DebtPaydownMethod,
+        additional_monthly_payment: float | None = None,
+        additional_one_time_payment: float | None = None,
+    ) -> DebtPaydownPlan:
+        plan = _dict(data.get("debtPaydownPlan"))
+        projections = {
+            str(row["account"]["id"]): row
+            for row in plan.get("debtAccountProjections") or []
+        }
+        # debtAccounts also contains excluded accounts and those needing setup.
+        accounts = [
+            DebtPaydownAccount.from_api(account, projections.get(str(account["id"])))
+            for account in data.get("debtAccounts") or []
+        ]
+        # Monarch returns zero totals even when there is no usable projection.
+        estimates = plan if projections else {}
+        adjusted = method != DebtPaydownMethod.PLANNED
+        return cls(
+            method=method,
+            accounts=accounts,
+            additional_monthly_payment=additional_monthly_payment,
+            additional_one_time_payment=additional_one_time_payment,
+            current_principal=_float(plan.get("currentDebtPrincipal")),
+            projected_interest=_float(estimates.get(
+                "adjustedProjectedInterest" if adjusted else "projectedInterest"
+            )),
+            projected_total=_float(estimates.get(
+                "adjustedProjectedTotal" if adjusted else "projectedTotal"
+            )),
+            debt_free_date=estimates.get(
+                "adjustedDebtFreeDate" if adjusted else "debtFreeDate"
+            ),
+            baseline_interest=_float(estimates.get("projectedInterest")),
+            baseline_total=_float(estimates.get("projectedTotal")),
+            baseline_debt_free_date=estimates.get("debtFreeDate"),
+            forecast_limit_years=_int(data.get("debtProjectionForecastLimit")),
+            raw=dict(data),
+        )
 
 
 @dataclass(slots=True)

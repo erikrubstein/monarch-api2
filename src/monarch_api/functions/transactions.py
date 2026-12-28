@@ -6,6 +6,7 @@ from pathlib import Path
 
 import httpx
 
+from monarch_api.functions.accounts import get_account
 from monarch_api.functions.common import MonarchError, graphql_request
 from monarch_api.types.auth import AuthSession
 from monarch_api.types.common import JsonDict
@@ -52,6 +53,7 @@ fragment TransactionFields on Transaction {
   originalDate
   hideFromReports
   hiddenByAccount
+  isLinkedToPaydownBudget
   plaidName
   notes
   recurrenceGroup(includeTransfers: true) {
@@ -528,7 +530,10 @@ def create_transaction(
     owner_user_id: str | None = None,
     should_update_balance: bool | None = None,
     goal_id: str | None = None,
+    linked_to_paydown_budget: bool | None = None,
 ) -> Transaction:
+    if linked_to_paydown_budget:
+        _check_paydown_account(session, account_id)
     data = graphql_request(
         session,
         "Common_CreateTransactionMutation",
@@ -554,6 +559,22 @@ def create_transaction(
     transaction = get_transaction(session, transaction_id)
     if transaction is None:
         raise MonarchError("Monarch created the transaction but did not return it.")
+    if (
+        linked_to_paydown_budget is not None
+        and transaction.linked_to_paydown_budget is not linked_to_paydown_budget
+    ):
+        # The paydown toggle belongs to updateTransaction, not createTransaction.
+        try:
+            return update_transaction(
+                session,
+                transaction_id,
+                linked_to_paydown_budget=linked_to_paydown_budget,
+                goal_id=goal_id,
+            )
+        except (MonarchError, httpx.HTTPError) as exc:
+            raise MonarchError(
+                f"Transaction {transaction_id} was created, but updating its links failed."
+            ) from exc
     if goal_id is not None:
         _link_transaction_to_goal(
             session,
@@ -606,6 +627,7 @@ def update_transaction(
     tag_ids: Sequence[str] | None = None,
     goal_id: str | None = None,
     clear_goal: bool = False,
+    linked_to_paydown_budget: bool | None = None,
 ) -> Transaction:
     if goal_id is not None and clear_goal:
         raise ValueError("goal_id and clear_goal cannot both be set.")
@@ -614,6 +636,11 @@ def update_transaction(
     current = get_transaction(session, transaction_id) if needs_current else None
     if needs_current and current is None:
         raise MonarchError("Transaction not found.")
+
+    # Paydown links target the transaction's account at the time of the edit.
+    if account_id is not None and linked_to_paydown_budget:
+        _check_paydown_account(session, account_id)
+        _move_transaction(session, transaction_id, account_id, current)
 
     updates = _clean(
         {
@@ -629,6 +656,7 @@ def update_transaction(
             ),
             "needsReviewByUser": needs_review_by_user_id,
             "ownerUserId": owner_user_id,
+            "isLinkedToPaydownBudget": linked_to_paydown_budget,
         }
     )
     updated_transaction: Transaction | None = None
@@ -643,7 +671,7 @@ def update_transaction(
         _raise_payload_errors(payload)
         updated_transaction = _transaction_payload(payload, "updated")
 
-    if account_id is not None:
+    if account_id is not None and not linked_to_paydown_budget:
         _move_transaction(session, transaction_id, account_id, current)
         updated_transaction = get_transaction(session, transaction_id)
         if updated_transaction is None:
@@ -675,6 +703,11 @@ def update_transaction(
             raise MonarchError("Transaction not found after goal link.")
 
     if updated_transaction is not None:
+        if (
+            linked_to_paydown_budget is not None
+            and updated_transaction.linked_to_paydown_budget is not linked_to_paydown_budget
+        ):
+            raise MonarchError("Monarch did not confirm the requested paydown budget link.")
         return updated_transaction
 
     transaction = get_transaction(session, transaction_id)
@@ -860,6 +893,12 @@ def _update_transaction_tags(
     payload = _payload(data, "setTransactionTags")
     _raise_payload_errors(payload)
     return _transaction_payload(payload, "updated")
+
+
+def _check_paydown_account(session: AuthSession, account_id: str) -> None:
+    account = get_account(session, account_id)
+    if account is None or not account.is_liability or account.skip_paydown_budget is not False:
+        raise MonarchError("Paydown links require a liability included in the paydown budget.")
 
 
 def _link_transaction_to_goal(

@@ -247,6 +247,7 @@ class Transaction:
     deleted_at: str | None = None
     updated_at: str | None = None
     raw: JsonDict | None = None
+    linked_to_paydown_budget: bool | None = None
 
     @property
     def imported_from_csv(self) -> bool | None:
@@ -296,6 +297,7 @@ class Transaction:
             is_recurring=recurring_id is not None if "recurrenceGroup" in data else None,
             recurring_id=recurring_id,
             goal=_goal_reference(data),
+            linked_to_paydown_budget=data.get("isLinkedToPaydownBudget"),
             original_transaction_id=_nested_id(data.get("originalTransaction")),
             attachments=attachments,
             attachment_count=len(attachments),

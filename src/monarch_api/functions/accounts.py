@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import date
+from math import isfinite
 
 from monarch_api.functions.common import MonarchError, graphql_request
 from monarch_api.types.accounts import (
@@ -28,6 +29,13 @@ fragment AccountFields on Account {
   syncDisabled
   isHidden
   isAsset
+  isLiability
+  apr
+  interestRate
+  minimumPayment
+  plannedPayment
+  excludeFromDebtPaydown
+  hideInBudget
   includeInNetWorth
   isManual
   icon
@@ -450,7 +458,20 @@ def update_account(
     hide_transactions_from_reports: bool | None = None,
     owner_user_id: str | None = None,
     deactivated_at: date | str | None = None,
+    apr: float | None = None,
+    interest_rate: float | None = None,
+    minimum_payment: float | None = None,
+    planned_payment: float | None = None,
+    exclude_from_debt_paydown: bool | None = None,
+    skip_paydown_budget: bool | None = None,
 ) -> Account:
+    for value in (apr, interest_rate, minimum_payment, planned_payment):
+        if value is not None and (
+            isinstance(value, bool) or not isfinite(value) or value < 0
+        ):
+            raise ValueError("Rates and payments must be finite, non-negative numbers.")
+    if any(rate is not None and rate > 1000 for rate in (apr, interest_rate)):
+        raise ValueError("Rates must be percentages between 0 and 1000.")
     data = graphql_request(
         session,
         "Common_UpdateAccount",
@@ -470,6 +491,12 @@ def update_account(
                     "hideTransactionsFromReports": hide_transactions_from_reports,
                     "ownerUserId": owner_user_id,
                     "deactivatedAt": _date_value(deactivated_at),
+                    "apr": apr,
+                    "interestRate": interest_rate,
+                    "minimumPayment": minimum_payment,
+                    "plannedPayment": planned_payment,
+                    "excludeFromDebtPaydown": exclude_from_debt_paydown,
+                    "hideInBudget": skip_paydown_budget,
                 }
             )
         },

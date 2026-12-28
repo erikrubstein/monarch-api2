@@ -67,6 +67,13 @@ class Account:
     icon: str | None = None
     raw: JsonDict | None = None
     notes: str | None = None
+    is_liability: bool | None = None
+    apr: float | None = None
+    interest_rate: float | None = None
+    minimum_payment: float | None = None
+    planned_payment: float | None = None
+    exclude_from_debt_paydown: bool | None = None
+    skip_paydown_budget: bool | None = None
 
     @classmethod
     def from_api(cls, data: JsonDict) -> Account:
@@ -88,6 +95,13 @@ class Account:
             logo_url=data.get("logoUrl"),
             icon=data.get("icon"),
             notes=data.get("notes"),
+            is_liability=data.get("isLiability"),
+            apr=data.get("apr"),
+            interest_rate=data.get("interestRate"),
+            minimum_payment=data.get("minimumPayment"),
+            planned_payment=data.get("plannedPayment"),
+            exclude_from_debt_paydown=data.get("excludeFromDebtPaydown"),
+            skip_paydown_budget=data.get("hideInBudget"),
             raw=dict(data),
         )
 

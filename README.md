@@ -137,6 +137,11 @@ All authenticated functions take `session` as their first argument.
 `update_account(session, account_id, notes="Emergency savings")` to edit a
 note or `notes=""` to clear it. Omitting `notes` leaves the value unchanged.
 
+For liability accounts, `update_account` accepts `apr` (credit cards) or
+`interest_rate` (loans), `minimum_payment`, and `planned_payment`. Rates are
+percentages: use `6.5` for 6.5%. The `exclude_from_debt_paydown` and
+`skip_paydown_budget` switches control projections and budgeting independently.
+
 Custom groups are separate from the account types in `AccountFilter.groups`.
 `list_account_groups(session)` returns saved groups in display order with
 their `account_ids`, or an empty list if no layout exists. Creating the first
@@ -204,6 +209,13 @@ can include old and new display values; tag changes list `added_tags` and
 `removed_tags`. The optional `user` comes from the activity log, whose actor
 IDs can differ from household member IDs.
 
+`Transaction.linked_to_paydown_budget` shows whether a payment counts toward
+paydown actuals. Pass `linked_to_paydown_budget=True` to `create_transaction`
+or `update_transaction` on the budgeted liability account, not the checking
+account. Pass `False` to unlink or omit to leave unchanged. This is separate
+from savings goals and needs no `goal_id`. Creation and linking are separate
+requests; if linking fails, the error includes the created transaction ID.
+
 ### Receipts
 
 - `list_receipts`
@@ -244,6 +256,7 @@ IDs can differ from household member IDs.
 - `get_flex_rollover_settings`
 - `set_budget_amount`
 - `set_budget_group_amount`
+- `set_debt_paydown_budget_amount`
 - `set_flex_budget_amount`
 - `set_budget_category_variability`
 - `set_budget_group_variability`
@@ -254,6 +267,13 @@ IDs can differ from household member IDs.
 - `create_budget`
 - `reset_budget`
 - `clear_budget`
+
+`get_budget` and `list_budget_months` expose `budget.paydown`, a list of
+`BudgetPaydownRow` objects. Each row pairs an account with its monthly
+`BudgetAmount` (planned, actual, and remaining). To set one contribution
+without applying a whole plan, use
+`set_debt_paydown_budget_amount(session, account_id, "2027-01", 150)`.
+Pass `apply_to_future=True` to update later months too.
 
 ### Recurring 2.0
 
@@ -330,6 +350,30 @@ streams = recurring_legacy.list_recurring_streams(session, filters=filters)
 - `delete_goal_event`
 - `get_goal_budget_amounts`
 - `set_goal_budget_amount`
+- `get_debt_paydown_plan`
+- `save_debt_paydown_plan_to_budget`
+
+Paydown uses liability accounts, not savings goals. The former `GoalType.DEBT`
+has been removed. To preview a scenario without changing your budget:
+
+```python
+from monarch_api import get_debt_paydown_plan
+
+plan = get_debt_paydown_plan(session, method="avalanche", additional_monthly_payment=50)
+print(plan.debt_free_date, plan.baseline_debt_free_date, plan.interest_saved)
+for account in plan.accounts:
+    print(account.name, account.is_projected, account.missing_details)
+```
+
+The default `planned` method uses each account's payments. `avalanche` and
+`snowball` support extra monthly and one-time payments (`additional_one_time_payment`).
+Accounts without projections remain visible. When none can be projected,
+payoff estimates are `None`.
+
+`save_debt_paydown_plan_to_budget(session, plan)` applies the calculator
+settings to the budget starting this month. By default it includes every
+projected account. Passing `account_ids=[...]` explicitly excludes the other
+projected accounts from the budget selection. It does not send payments.
 
 ### Investments
 

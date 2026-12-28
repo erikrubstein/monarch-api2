@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date
+from math import isfinite
 
 from monarch_api.functions.common import MonarchError, graphql_request
 from monarch_api.types.auth import AuthSession
@@ -177,6 +178,15 @@ query Common_BudgetDataQuery($startDate: Date!, $endDate: Date!) {
   budgetData(startMonth: $startDate, endMonth: $endDate) {
     ...BudgetFields
   }
+  debtPaydownMonthlyBudgetAmounts(startMonth: $startDate, endMonth: $endDate) {
+    account { id displayName icon logoUrl }
+    monthlyAmounts {
+      month
+      plannedAmount
+      actualAmount
+      remainingAmount
+    }
+  }
   categoryGroups {
     ...BudgetCategoryGroupFields
   }
@@ -233,6 +243,15 @@ mutation Common_UpdateBudgetItem($input: UpdateOrCreateBudgetItemMutationInput!)
       message
       code
     }
+  }
+}
+"""
+
+SET_DEBT_PAYDOWN_BUDGET_AMOUNT_MUTATION = """
+mutation Common_SetDebtPaydownBudgetAmount($input: SetDebtPaydownBudgetAmountInput!) {
+  setDebtPaydownBudgetAmount(input: $input) {
+    success
+    errors { message code }
   }
 }
 """
@@ -422,6 +441,34 @@ def set_budget_amount(
     if row is None:
         raise MonarchError("Budget category was not returned after update.")
     return row
+
+
+def set_debt_paydown_budget_amount(
+    session: AuthSession,
+    account_id: str,
+    month: str | date,
+    amount: float,
+    *,
+    apply_to_future: bool = False,
+) -> bool:
+    """Set a liability's planned budget contribution, not its calculator payment."""
+    if isinstance(amount, bool) or not isfinite(amount) or amount < 0:
+        raise ValueError("amount must be a finite, non-negative number.")
+    data = graphql_request(
+        session,
+        "Common_SetDebtPaydownBudgetAmount",
+        SET_DEBT_PAYDOWN_BUDGET_AMOUNT_MUTATION,
+        {
+            "input": {
+                "accountId": account_id,
+                "month": _month_value(month),
+                "amount": amount,
+                "applyToFuture": apply_to_future,
+            }
+        },
+    )
+    payload = _payload(data, "setDebtPaydownBudgetAmount")
+    return bool(payload.get("success"))
 
 
 def set_budget_group_amount(

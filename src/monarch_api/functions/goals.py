@@ -2,11 +2,14 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from enum import Enum
+from math import isfinite
 
 from monarch_api.functions.common import MonarchError, graphql_request
 from monarch_api.types.auth import AuthSession
 from monarch_api.types.common import JsonDict
 from monarch_api.types.goals import (
+    DebtPaydownMethod,
+    DebtPaydownPlan,
     Goal,
     GoalBudgetAmount,
     GoalEvent,
@@ -113,6 +116,7 @@ fragment GoalEventFields on GoalEvent {
     date
     hideFromReports
     hiddenByAccount
+    isLinkedToPaydownBudget
     plaidName
     notes
     recurrenceGroup(includeTransfers: true) {
@@ -421,6 +425,51 @@ mutation Common_SetSavingsGoalBudgetAmount(
       message
       code
     }
+  }
+}
+"""
+
+DEBT_PAYDOWN_QUERY = """
+query Common_DebtPaydown($input: SavingsCalculatorInput!) {
+  debtAccounts {
+    id
+    displayName
+    type { name }
+    displayBalance
+    apr
+    interestRate
+    minimumPayment
+    plannedPayment
+    excludeFromDebtPaydown
+    hideInBudget
+  }
+  debtProjectionForecastLimit
+  debtPaydownPlan(input: $input) {
+    currentDebtPrincipal
+    projectedInterest
+    adjustedProjectedInterest
+    projectedTotal
+    adjustedProjectedTotal
+    debtFreeDate
+    adjustedDebtFreeDate
+    debtAccountProjections {
+      account { id }
+      principal
+      projectedInterest
+      projectedTotal
+      debtFreeDate
+    }
+  }
+}
+"""
+
+SAVE_DEBT_PAYDOWN_PLAN_MUTATION = """
+mutation Common_SaveDebtPaydownProjectionToBudget(
+  $input: SaveDebtPaydownProjectionToBudgetInput!
+) {
+  saveDebtPaydownProjectionToBudget(input: $input) {
+    success
+    errors { message code }
   }
 }
 """
@@ -821,6 +870,79 @@ def set_goal_budget_amount(
     return bool(payload.get("success"))
 
 
+def get_debt_paydown_plan(
+    session: AuthSession,
+    *,
+    method: DebtPaydownMethod | str = DebtPaydownMethod.PLANNED,
+    additional_monthly_payment: float | None = None,
+    additional_one_time_payment: float | None = None,
+) -> DebtPaydownPlan:
+    """Simulate a payoff schedule without changing accounts or the budget."""
+    method = DebtPaydownMethod(method)
+    inputs = _paydown_inputs(
+        method, additional_monthly_payment, additional_one_time_payment
+    )
+    data = graphql_request(
+        session, "Common_DebtPaydown", DEBT_PAYDOWN_QUERY, {"input": inputs}
+    )
+    _payload(data, "debtPaydownPlan")
+    return DebtPaydownPlan.from_api(
+        data,
+        method=method,
+        additional_monthly_payment=additional_monthly_payment,
+        additional_one_time_payment=additional_one_time_payment,
+    )
+
+
+def save_debt_paydown_plan_to_budget(
+    session: AuthSession,
+    plan: DebtPaydownPlan,
+    *,
+    account_ids: Sequence[str] | None = None,
+) -> bool:
+    """Apply the plan to the budget, excluding unselected projected accounts."""
+    inputs = _paydown_inputs(
+        plan.method, plan.additional_monthly_payment, plan.additional_one_time_payment
+    )
+    projected = [
+        account.id
+        for account in plan.accounts
+        if account.is_projected and not account.exclude_from_debt_paydown
+    ]
+    if isinstance(account_ids, str):
+        raise TypeError("account_ids must be a sequence of account IDs.")
+    selected = projected if account_ids is None else list(account_ids)
+    selected_ids = set(selected)
+    if not selected or not selected_ids.issubset(projected):
+        raise ValueError("Select one or more accounts with a paydown projection.")
+    if len(selected_ids) != len(selected):
+        raise ValueError("account_ids must not contain duplicates.")
+    inputs["accountIdsToInclude"] = selected
+    inputs["accountIdsToExclude"] = [id_ for id_ in projected if id_ not in selected_ids]
+    data = graphql_request(
+        session,
+        "Common_SaveDebtPaydownProjectionToBudget",
+        SAVE_DEBT_PAYDOWN_PLAN_MUTATION,
+        {"input": inputs},
+    )
+    payload = _payload(data, "saveDebtPaydownProjectionToBudget")
+    return bool(payload.get("success"))
+
+
+def _paydown_inputs(
+    method: DebtPaydownMethod, monthly: float | None, one_time: float | None
+) -> JsonDict:
+    extras = _clean(
+        {"additionalMonthlyPayment": monthly, "additionalOneTimePayment": one_time}
+    )
+    if extras and method == DebtPaydownMethod.PLANNED:
+        raise ValueError("Extra payments require the avalanche or snowball method.")
+    for amount in extras.values():
+        if isinstance(amount, bool) or not isfinite(amount) or amount < 0:
+            raise ValueError("Extra payments must be finite, non-negative amounts.")
+    return {"debtPaydownMethod": method.value, **extras}
+
+
 def _set_goal_account_contribution(
     session: AuthSession,
     goal_id: str,
@@ -938,11 +1060,10 @@ def _clean(data: JsonDict) -> JsonDict:
 
 
 def _goal_type_value(goal_type: GoalType | str) -> str:
-    if isinstance(goal_type, GoalType):
-        return goal_type.value
-    if isinstance(goal_type, Enum):
-        return str(goal_type.value)
-    return str(goal_type)
+    value = str(goal_type.value if isinstance(goal_type, Enum) else goal_type)
+    if value == "debt":
+        raise ValueError("Debt paydown uses liability accounts. Use get_debt_paydown_plan().")
+    return value
 
 
 def _status_value(status: GoalStatus | str) -> str:

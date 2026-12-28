@@ -20,6 +20,7 @@ from monarch_api.types.budget import (
     BudgetFlexRow,
     BudgetGroupRow,
     BudgetMonthTotals,
+    BudgetPaydownRow,
     BudgetRolloverFrequency,
     BudgetRolloverPeriod,
     BudgetRolloverType,
@@ -50,6 +51,9 @@ from monarch_api.types.cashflow import (
 )
 from monarch_api.types.common import User
 from monarch_api.types.goals import (
+    DebtPaydownAccount,
+    DebtPaydownMethod,
+    DebtPaydownPlan,
     Goal,
     GoalAccountBalanceLink,
     GoalAllocationSummary,
@@ -154,6 +158,7 @@ __all__ = [
     "BudgetFlexRow",
     "BudgetGroupRow",
     "BudgetMonthTotals",
+    "BudgetPaydownRow",
     "BudgetRolloverFrequency",
     "BudgetRolloverPeriod",
     "BudgetRolloverType",
@@ -177,6 +182,9 @@ __all__ = [
     "CategoryGroupReference",
     "CategoryReference",
     "CategoryType",
+    "DebtPaydownAccount",
+    "DebtPaydownMethod",
+    "DebtPaydownPlan",
     "FlexRolloverSettings",
     "GoalReference",
     "Goal",

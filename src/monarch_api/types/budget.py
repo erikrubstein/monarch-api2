@@ -5,6 +5,7 @@ from enum import Enum
 
 from monarch_api.types.categories import CategoryType, _category_type
 from monarch_api.types.common import JsonDict
+from monarch_api.types.transactions import AccountReference
 
 
 class BudgetSystem(str, Enum):
@@ -274,6 +275,17 @@ class BudgetGroupRow:
 
 
 @dataclass(slots=True)
+class BudgetPaydownRow:
+    account: AccountReference
+    amounts: list[BudgetAmount] = field(default_factory=list)
+    raw: JsonDict | None = None
+
+    @property
+    def amount(self) -> BudgetAmount | None:
+        return self.amounts[0] if self.amounts else None
+
+
+@dataclass(slots=True)
 class BudgetFlexRow:
     budget_variability: BudgetVariability | None = None
     amounts: list[BudgetAmount] = field(default_factory=list)
@@ -349,6 +361,7 @@ class Budget:
     categories: list[BudgetCategoryRow] = field(default_factory=list)
     flex: BudgetFlexRow | None = None
     raw: JsonDict | None = None
+    paydown: list[BudgetPaydownRow] = field(default_factory=list)
 
     @classmethod
     def from_api(
@@ -391,6 +404,9 @@ class Budget:
                 budget_data.get("monthlyAmountsForFlexExpense"),
                 start_month,
                 end_month,
+            ),
+            paydown=_paydown_rows(
+                data.get("debtPaydownMonthlyBudgetAmounts"), start_month, end_month
             ),
             raw=dict(data),
         )
@@ -480,6 +496,27 @@ def _group_rows(
                 raw=dict(data),
             )
         )
+    return rows
+
+
+def _paydown_rows(
+    value: object, start_month: str, end_month: str
+) -> list[BudgetPaydownRow]:
+    if not isinstance(value, list):
+        return []
+    rows: list[BudgetPaydownRow] = []
+    for row in value:
+        data = _dict(row)
+        account = AccountReference.from_api(_dict(data.get("account")))
+        if account is None:
+            continue
+        amounts = [
+            BudgetAmount.from_api(amount)
+            for amount in data.get("monthlyAmounts") or []
+            if isinstance(amount, dict)
+            and _in_month_range(amount.get("month"), start_month, end_month)
+        ]
+        rows.append(BudgetPaydownRow(account=account, amounts=amounts, raw=dict(data)))
     return rows
 
 
