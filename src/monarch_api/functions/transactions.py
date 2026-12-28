@@ -54,7 +54,9 @@ fragment TransactionFields on Transaction {
   hiddenByAccount
   plaidName
   notes
-  isRecurring
+  recurrenceGroup(includeTransfers: true) {
+    id
+  }
   reviewStatus
   needsReview
   reviewedAt

@@ -255,15 +255,61 @@ IDs can differ from household member IDs.
 - `reset_budget`
 - `clear_budget`
 
-### Recurring
+### Recurring 2.0
+
+A stream represents one subscription, bill, paycheck, or transfer. A merchant
+can have several streams. Use the stream's `id` or a linked transaction's
+`recurring_id` to select one. The merchant's own `recurring_id` refers to
+the original Recurring system.
 
 - `list_recurring_streams`
 - `get_recurring_stream`
 - `list_recurring_occurrences`
+- `list_recurring_transactions`
 - `get_recurring_summary`
 - `create_recurring_stream`
 - `update_recurring_stream`
+- `confirm_recurring_stream`
 - `remove_recurring_stream`
+- `skip_recurring_occurrence`
+- `unskip_recurring_occurrence`
+
+```python
+from monarch_api import RecurringFilter, list_recurring_occurrences, list_recurring_streams
+
+streams = list_recurring_streams(session, filters=RecurringFilter(needs_review=True))
+payments = list_recurring_occurrences(session, "2026-01-01", "2026-01-31")
+```
+
+- Occurrences include expected, paid, overdue, and skipped payments. Pass
+  `payment.recurring_id` and `payment.scheduled_date` to skip or undo a skip.
+  The posted `date` can differ. `list_recurring_transactions` returns only
+  linked `Transaction` objects.
+- Filter streams, occurrences, and summaries by account, category, merchant,
+  owner, frequency, type, or status. The `recurring_ids` and `needs_review`
+  filters apply only to streams and occurrences. Summaries include expenses,
+  income, credit cards, and transfers.
+- Create a stream with a merchant ID, signed `amount` (negative for expenses),
+  `next_date`, and either `frequency="monthly"` or a custom cadence such as
+  `cadence_unit="week", cadence_interval=6`. Optionally supply a `name` and
+  existing `transaction_ids`. After changing frequency, use the returned
+  stream's ID, which may be new.
+- Confirm a newly detected stream with `confirm_recurring_stream`. Use
+  `update_recurring_stream(session, stream_id, is_active=False)` to keep its
+  history, or `remove_recurring_stream` to dismiss just that pattern.
+
+### Recurring Legacy
+
+For Monarch's original merchant-based Recurring, import the original functions
+and types from `monarch_api.recurring_legacy`. The two APIs are independent.
+Neither switches the household's version or migrates data.
+
+```python
+from monarch_api import recurring_legacy
+
+filters = recurring_legacy.RecurringFilter(is_completed=False)
+streams = recurring_legacy.list_recurring_streams(session, filters=filters)
+```
 
 ### Goals
 

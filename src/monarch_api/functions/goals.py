@@ -115,7 +115,9 @@ fragment GoalEventFields on GoalEvent {
     hiddenByAccount
     plaidName
     notes
-    isRecurring
+    recurrenceGroup(includeTransfers: true) {
+      id
+    }
     reviewStatus
     needsReview
     isSplitTransaction

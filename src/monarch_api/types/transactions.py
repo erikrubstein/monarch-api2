@@ -257,6 +257,8 @@ class Transaction:
         cls, data: JsonDict, *, filters: TransactionFilter | None = None
     ) -> Transaction:
         merchant = MerchantReference.from_api(data.get("merchant"))
+        # The merchant's stream and isRecurring flag describe original Recurring.
+        recurring_id = _nested_id(data.get("recurrenceGroup"))
         tags = [
             tag
             for tag in (TagReference.from_api(tag) for tag in data.get("tags") or [])
@@ -291,8 +293,8 @@ class Transaction:
             hidden_by_account=data.get("hiddenByAccount"),
             is_split=data.get("isSplitTransaction"),
             has_splits=data.get("hasSplitTransactions"),
-            is_recurring=data.get("isRecurring"),
-            recurring_id=merchant.recurring_id if merchant is not None else None,
+            is_recurring=recurring_id is not None if "recurrenceGroup" in data else None,
+            recurring_id=recurring_id,
             goal=_goal_reference(data),
             original_transaction_id=_nested_id(data.get("originalTransaction")),
             attachments=attachments,

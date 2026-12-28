@@ -1,5 +1,6 @@
 """Unofficial Monarch Money API client."""
 
+from monarch_api import recurring_legacy
 from monarch_api.functions.accounts import (
     create_account_group,
     create_manual_account,
@@ -123,12 +124,16 @@ from monarch_api.functions.reports import (
     update_saved_report,
 )
 from monarch_api.functions.recurring import (
+    confirm_recurring_stream,
     create_recurring_stream,
     get_recurring_stream,
     get_recurring_summary,
     list_recurring_occurrences,
     list_recurring_streams,
+    list_recurring_transactions,
     remove_recurring_stream,
+    skip_recurring_occurrence,
+    unskip_recurring_occurrence,
     update_recurring_stream,
 )
 from monarch_api.functions.receipts import (
@@ -261,6 +266,7 @@ from monarch_api.types.recurring import (
     RecurringFilter,
     RecurringFrequency,
     RecurringOccurrence,
+    RecurringOccurrenceStatus,
     RecurringStatus,
     RecurringStream,
     RecurringSummary,
@@ -387,6 +393,7 @@ __all__ = [
     "RecurringFilter",
     "RecurringFrequency",
     "RecurringOccurrence",
+    "RecurringOccurrenceStatus",
     "RecurringStatus",
     "RecurringStream",
     "RecurringSummary",
@@ -426,6 +433,7 @@ __all__ = [
     "archive_goal",
     "build_auth_headers",
     "clear_budget",
+    "confirm_recurring_stream",
     "contribute_to_goal",
     "create_account_group",
     "create_budget",
@@ -504,6 +512,7 @@ __all__ = [
     "list_merchants",
     "list_recurring_occurrences",
     "list_recurring_streams",
+    "list_recurring_transactions",
     "list_receipts",
     "list_saved_reports",
     "list_tags",
@@ -514,6 +523,7 @@ __all__ = [
     "match_receipt",
     "move_account_to_group",
     "reactivate_category",
+    "recurring_legacy",
     "reset_budget",
     "reset_budget_rollover",
     "restore_goal",
@@ -536,8 +546,10 @@ __all__ = [
     "set_flex_budget_amount",
     "set_flex_rollover_settings",
     "set_goal_budget_amount",
+    "skip_recurring_occurrence",
     "unlink_goal_account",
     "unmatch_receipt",
+    "unskip_recurring_occurrence",
     "unsplit_transaction",
     "update_account",
     "update_category",
