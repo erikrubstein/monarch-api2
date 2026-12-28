@@ -125,6 +125,31 @@ All authenticated functions take `session` as their first argument.
 - `create_manual_account`
 - `update_account`
 - `delete_account`
+- `list_account_groups`
+- `get_account_group_history`
+- `create_account_group`
+- `rename_account_group`
+- `delete_account_group`
+- `move_account_to_group`
+- `reorder_account_groups`
+
+`list_accounts` and `get_account` include `Account.notes`. Use
+`update_account(session, account_id, notes="Emergency savings")` to edit a
+note or `notes=""` to clear it. Omitting `notes` leaves the value unchanged.
+
+Custom groups are separate from the account types in `AccountFilter.groups`.
+`list_account_groups(session)` returns saved groups in display order with
+their `account_ids`, or an empty list if no layout exists. Creating the first
+group can also initialize groups from account types and change the default
+Accounts view. A group can contain assets or liabilities, not both.
+
+- `move_account_to_group(session, account_id, group_id)` appends by default.
+  Supply a zero-based `position` to place it, or `group_id=None` to ungroup it.
+- `reorder_account_groups(session, group_ids)` takes the full display order.
+  Deleting a group does not delete its accounts.
+- `get_account_group_history(session, start_date, timeframe="month")` returns
+  balances by custom group. Points with `group_id=None` represent ungrouped
+  accounts. Pass a `group_id` to select one group.
 
 ### Transactions
 

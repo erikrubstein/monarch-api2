@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from monarch_api.types.common import JsonDict, User
 
@@ -66,6 +66,7 @@ class Account:
     logo_url: str | None = None
     icon: str | None = None
     raw: JsonDict | None = None
+    notes: str | None = None
 
     @classmethod
     def from_api(cls, data: JsonDict) -> Account:
@@ -86,6 +87,48 @@ class Account:
             include_in_net_worth=data.get("includeInNetWorth"),
             logo_url=data.get("logoUrl"),
             icon=data.get("icon"),
+            notes=data.get("notes"),
+            raw=dict(data),
+        )
+
+
+@dataclass(slots=True)
+class AccountGroup:
+    id: str
+    name: str
+    position: int
+    account_ids: list[str] = field(default_factory=list)
+    raw: JsonDict | None = None
+
+    @classmethod
+    def from_api(cls, data: JsonDict) -> AccountGroup:
+        return cls(
+            id=str(data["id"]),
+            name=str(data["name"]),
+            position=int(data["position"]),
+            account_ids=[
+                str(account["id"])
+                for account in data.get("accounts") or []
+                if isinstance(account, dict)
+            ],
+            raw=dict(data),
+        )
+
+
+@dataclass(slots=True)
+class AccountGroupHistoryPoint:
+    group_id: str | None
+    date: str
+    balance: float | None = None
+    raw: JsonDict | None = None
+
+    @classmethod
+    def from_api(cls, data: JsonDict) -> AccountGroupHistoryPoint:
+        group_id = data.get("customAccountGroupId")
+        return cls(
+            group_id=str(group_id) if group_id is not None else None,
+            date=str(data["month"]),
+            balance=data.get("balance"),
             raw=dict(data),
         )
 

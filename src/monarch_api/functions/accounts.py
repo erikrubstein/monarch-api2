@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date
 
 from monarch_api.functions.common import MonarchError, graphql_request
@@ -7,6 +8,8 @@ from monarch_api.types.accounts import (
     Account,
     AccountBalance,
     AccountFilter,
+    AccountGroup,
+    AccountGroupHistoryPoint,
     AccountHistoryPoint,
     NetWorthBreakdownPoint,
     NetWorthSnapshot,
@@ -14,11 +17,11 @@ from monarch_api.types.accounts import (
 from monarch_api.types.auth import AuthSession
 from monarch_api.types.common import JsonDict
 
-
 ACCOUNT_FIELDS = """
 fragment AccountFields on Account {
   id
   displayName
+  notes
   displayBalance
   currentBalance
   displayLastUpdatedAt
@@ -129,6 +132,44 @@ query Common_AccountDetails_getAccount($id: UUID!) {
 }
 """
 
+ACCOUNT_GROUPING_FIELDS = """
+  customAccountGrouping {
+    groups {
+      id
+      name
+      position
+      accounts {
+        id
+      }
+    }
+    ungroupedAccounts {
+      id
+    }
+  }
+"""
+
+LIST_ACCOUNT_GROUPS_QUERY = (
+    "query Web_GetCustomAccountLayout {\n" + ACCOUNT_GROUPING_FIELDS + "}"
+)
+
+GET_ACCOUNT_GROUP_HISTORY_QUERY = """
+query Web_GetSnapshotsByCustomAccountGroup(
+  $startDate: Date!
+  $timeframe: Timeframe!
+  $filters: AccountFilters
+) {
+  snapshotsByCustomAccountGroup(
+    startDate: $startDate
+    timeframe: $timeframe
+    filters: $filters
+  ) {
+    customAccountGroupId
+    month
+    balance
+  }
+}
+"""
+
 CREATE_MANUAL_ACCOUNT_MUTATION = """
 mutation Web_CreateManualAccount($input: CreateManualAccountMutationInput!) {
   createManualAccount(input: $input) {
@@ -171,6 +212,7 @@ mutation Common_DeleteAccount($id: UUID!) {
   }
 }
 """
+
 
 def list_accounts(
     session: AuthSession,
@@ -309,6 +351,43 @@ def get_account_history(
     ]
 
 
+def list_account_groups(session: AuthSession) -> list[AccountGroup]:
+    """Return saved custom groups in display order, without creating a layout."""
+    return _account_groups(_get_account_layout(session))
+
+
+def get_account_group_history(
+    session: AuthSession,
+    start_date: date | str,
+    timeframe: str = "month",
+    *,
+    group_id: str | None = None,
+    filters: AccountFilter | None = None,
+) -> list[AccountGroupHistoryPoint]:
+    """Return custom group balances, including ungrouped points when unfiltered."""
+    data = graphql_request(
+        session,
+        "Web_GetSnapshotsByCustomAccountGroup",
+        GET_ACCOUNT_GROUP_HISTORY_QUERY,
+        {
+            "startDate": _date_value(start_date),
+            "timeframe": timeframe,
+            "filters": filters.to_api() if filters is not None else {},
+        },
+    )
+    snapshots = data.get("snapshotsByCustomAccountGroup")
+    if not isinstance(snapshots, list):
+        return []
+    points = [
+        AccountGroupHistoryPoint.from_api(snapshot)
+        for snapshot in snapshots
+        if isinstance(snapshot, dict)
+    ]
+    if group_id is None:
+        return points
+    return [point for point in points if point.group_id == group_id]
+
+
 def _account_type_groups(account_types: object) -> dict[str, str]:
     if not isinstance(account_types, list):
         return {}
@@ -362,6 +441,7 @@ def update_account(
     account_id: str,
     *,
     name: str | None = None,
+    notes: str | None = None,
     type: str | None = None,
     subtype: str | None = None,
     balance: float | None = None,
@@ -380,6 +460,7 @@ def update_account(
                 {
                     "id": account_id,
                     "name": name,
+                    "notes": notes,
                     "type": type,
                     "subtype": subtype,
                     "currentBalance": balance,
@@ -411,6 +492,155 @@ def delete_account(session: AuthSession, account_id: str) -> bool:
     payload = _payload(data, "deleteAccount")
     _raise_payload_errors(payload)
     return bool(payload.get("deleted"))
+
+
+def create_account_group(session: AuthSession, name: str) -> AccountGroup:
+    """Create a group. The first customization can also initialize starter groups."""
+    if not name.strip():
+        raise ValueError("Account group name cannot be empty.")
+    existing = {group.id for group in list_account_groups(session)}
+    payload = _change_account_groups(
+        session, "CreateCustomAccountGroup", {"name": name}
+    )
+    # On first use, Monarch can create groups for existing account types too.
+    seeded = {str(item["groupId"]) for item in payload.get("seededGroups") or []}
+    created = [
+        group
+        for group in _account_groups(payload["customAccountGrouping"])
+        if group.id not in existing and group.id not in seeded
+    ]
+    if len(created) != 1:
+        raise MonarchError("Could not identify the newly created account group.")
+    return created[0]
+
+
+def rename_account_group(
+    session: AuthSession, group_id: str, name: str
+) -> AccountGroup:
+    if not name.strip():
+        raise ValueError("Account group name cannot be empty.")
+    payload = _change_account_groups(
+        session, "RenameCustomAccountGroup", {"id": group_id, "name": name}
+    )
+    return _find_account_group(payload["customAccountGrouping"], group_id)
+
+
+def delete_account_group(session: AuthSession, group_id: str) -> bool:
+    """Delete a custom group, not its member accounts."""
+    payload = _change_account_groups(
+        session, "DeleteCustomAccountGroup", {"id": group_id}
+    )
+    groups = _account_groups(payload["customAccountGrouping"])
+    return all(group.id != group_id for group in groups)
+
+
+def move_account_to_group(
+    session: AuthSession,
+    account_id: str,
+    group_id: str | None,
+    *,
+    position: int | None = None,
+) -> list[AccountGroup]:
+    """Move or ungroup an account. Positions are zero-based and default to the end."""
+    if position is not None and position < 0:
+        raise ValueError("position must be non-negative.")
+    if position is None or group_id is None:
+        layout = _get_account_layout(session)
+        if group_id is None:
+            if not layout:
+                raise MonarchError("There is no custom account layout to ungroup from.")
+            members = _ungrouped_ids(layout)
+        else:
+            members = _find_account_group(layout, group_id).account_ids
+        if position is None:
+            position = sum(member != account_id for member in members)
+
+    payload = _change_account_groups(
+        session,
+        "MoveAccountInCustomGrouping",
+        {"accountId": account_id, "groupId": group_id, "position": position},
+    )
+    layout = payload["customAccountGrouping"]
+    groups = _account_groups(layout)
+    if group_id is None:
+        moved = account_id in _ungrouped_ids(layout)
+    else:
+        moved = any(g.id == group_id and account_id in g.account_ids for g in groups)
+    if not moved:
+        raise MonarchError("Monarch did not return the account in its destination.")
+    return groups
+
+
+def reorder_account_groups(
+    session: AuthSession, group_ids: Sequence[str]
+) -> list[AccountGroup]:
+    """Set the display order using the complete list of custom group IDs."""
+    if (
+        not group_ids
+        or isinstance(group_ids, str)
+        or len(set(group_ids)) != len(group_ids)
+    ):
+        raise ValueError("Provide a non-empty sequence of distinct account group IDs.")
+    payload = _change_account_groups(
+        session, "ReorderCustomAccountGroups", {"groupIds": list(group_ids)}
+    )
+    return _account_groups(payload["customAccountGrouping"])
+
+
+def _get_account_layout(session: AuthSession) -> JsonDict:
+    data = graphql_request(
+        session, "Web_GetCustomAccountLayout", LIST_ACCOUNT_GROUPS_QUERY
+    )
+    if "customAccountGrouping" in data and data["customAccountGrouping"] is None:
+        return {}
+    return _account_layout(data)
+
+
+def _account_layout(data: JsonDict) -> JsonDict:
+    layout = _payload(data, "customAccountGrouping")
+    if not isinstance(layout.get("groups"), list):
+        raise MonarchError("Monarch did not return the account groups.")
+    return layout
+
+
+def _account_groups(layout: JsonDict) -> list[AccountGroup]:
+    groups = [AccountGroup.from_api(group) for group in layout.get("groups") or []]
+    return sorted(groups, key=lambda group: group.position)
+
+
+def _find_account_group(layout: JsonDict, group_id: str) -> AccountGroup:
+    for group in _account_groups(layout):
+        if group.id == group_id:
+            return group
+    raise MonarchError("Account group not found.")
+
+
+def _ungrouped_ids(layout: JsonDict) -> list[str]:
+    return [str(account["id"]) for account in layout.get("ungroupedAccounts") or []]
+
+
+def _change_account_groups(
+    session: AuthSession, operation: str, input_data: JsonDict
+) -> JsonDict:
+    # All five operations share the same naming convention and return a full layout.
+    field = operation[0].lower() + operation[1:]
+    seeded = (
+        "seededGroups { groupId }" if operation == "CreateCustomAccountGroup" else ""
+    )
+    query = f"""
+mutation Web_{operation}($input: {operation}Input!) {{
+  {field}(input: $input) {{
+    {ACCOUNT_GROUPING_FIELDS}
+    {seeded}
+    errors {{ message }}
+  }}
+}}
+"""
+    data = graphql_request(session, f"Web_{operation}", query, {"input": input_data})
+    payload = _payload(data, field)
+    _raise_payload_errors(payload)
+    _account_layout(payload)
+    return payload
 
 
 def _payload(data: JsonDict, key: str) -> JsonDict:
