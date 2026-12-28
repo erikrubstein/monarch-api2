@@ -130,6 +130,7 @@ All authenticated functions take `session` as their first argument.
 
 - `list_transactions`
 - `get_transaction`
+- `get_transaction_history`
 - `create_transaction`
 - `update_transaction`
 - `delete_transaction`
@@ -142,15 +143,41 @@ All authenticated functions take `session` as their first argument.
 - `download_transaction_attachment`
 - `delete_transaction_attachment`
 
-`list_transactions` and `get_report_data` share `TransactionFilter`. Use
-`goal_ids` with IDs from `list_goals`. Setting `needs_review_by_user_id` or
-`needs_review_unassigned=True` implies `needs_review=True` unless you explicitly
-set it to `False`.
+`list_transactions`, `get_report_data`, and `create_saved_report` share
+`TransactionFilter`. For example, to exclude a category and any transactions
+tagged as reimbursable:
 
-Monarch supports `synced_from_institution` and `imported_from_mint` as filters
-but doesn't return them on individual transactions. Filtered lists reflect
-the requested values on each result. Otherwise, these attributes are `None`
-(unknown), not `False`.
+```python
+from monarch_api import TagMatch, TransactionFilter, get_report_data, list_transactions
+
+filters = TransactionFilter(
+    exclude_category_ids=[rent_id],
+    tag_ids=[reimbursable_id],
+    tag_match=TagMatch.NOT_ANY,
+    is_pending=False,
+)
+page = list_transactions(session, filters=filters)
+report = get_report_data(session, filters=filters)
+```
+
+- Include or exclude accounts, categories, category groups, merchants, goals,
+  and owners. For example, use `goal_ids` or `exclude_goal_ids` with IDs from
+  `list_goals`, and `owner_user_ids` or `exclude_owner_user_ids` for household
+  members. Use `include_jointly_owned` to control joint transactions.
+- `TagMatch.ANY` (default) and `ALL` match at least one or every requested
+  tag. `NOT_ANY` matches none of them; `NOT_ALL` matches transactions missing
+  at least one.
+- Setting `needs_review_by_user_id` or `needs_review_unassigned=True` implies
+  `needs_review=True` unless you explicitly set it to `False`.
+- `synced_from_institution` and `imported_from_csv` are filters, not fields
+  returned by Monarch. The corresponding transaction attributes are `None`
+  unless filtered. `imported_from_mint` is an alias for `imported_from_csv`.
+
+`get_transaction_history(session, transaction_id)` returns `TransactionChange`
+entries oldest first. Each entry identifies the event and timestamp. Edits
+can include old and new display values; tag changes list `added_tags` and
+`removed_tags`. The optional `user` comes from the activity log, whose actor
+IDs can differ from household member IDs.
 
 ### Receipts
 

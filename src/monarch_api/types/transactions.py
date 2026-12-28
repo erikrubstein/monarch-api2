@@ -25,6 +25,13 @@ class TransactionVisibility(str, Enum):
     HIDDEN_ONLY = "hidden_transactions_only"
 
 
+class TagMatch(str, Enum):
+    ANY = "any"
+    ALL = "all"
+    NOT_ANY = "not_any"
+    NOT_ALL = "not_all"
+
+
 @dataclass(slots=True)
 class AccountReference:
     id: str
@@ -157,6 +164,55 @@ class TransactionAttachment:
 
 
 @dataclass(slots=True)
+class TransactionChange:
+    id: str
+    timestamp: str
+    event: str
+    actor_type: str | None = None
+    user: User | None = None
+    old_value: str | None = None
+    new_value: str | None = None
+    added_tags: list[str] = field(default_factory=list)
+    removed_tags: list[str] = field(default_factory=list)
+    field: str | None = None
+    raw: JsonDict | None = None
+
+    @classmethod
+    def from_api(cls, data: JsonDict) -> TransactionChange:
+        actor = data.get("actor") or {}
+        event = str(data.get("subtype") or data.get("kind") or "")
+        field_name, _, action = event.rpartition("_")
+        before = data.get("before")
+        after = data.get("after")
+        if data.get("kind") == "single_value":
+            if action == "unlinked":
+                before = data.get("value")
+            else:
+                after = data.get("value")
+        return cls(
+            id=str(data["id"]),
+            timestamp=data["occurredAt"],
+            event=event,
+            actor_type=actor.get("type"),
+            user=(
+                User.from_api(actor)
+                if actor.get("type") == "USER" and actor.get("id") is not None
+                else None
+            ),
+            field=(
+                field_name
+                if action in {"changed", "added", "removed", "linked", "unlinked"}
+                else None
+            ),
+            old_value=_change_label(before),
+            new_value=_change_label(after),
+            added_tags=_tag_labels(data.get("added")),
+            removed_tags=_tag_labels(data.get("removed")),
+            raw=dict(data),
+        )
+
+
+@dataclass(slots=True)
 class Transaction:
     id: str
     date: str
@@ -191,6 +247,10 @@ class Transaction:
     deleted_at: str | None = None
     updated_at: str | None = None
     raw: JsonDict | None = None
+
+    @property
+    def imported_from_csv(self) -> bool | None:
+        return self.imported_from_mint
 
     @classmethod
     def from_api(
@@ -245,7 +305,7 @@ class Transaction:
                 filters.synced_from_institution if filters else None,
             ),
             imported_from_mint=data.get(
-                "importedFromMint", filters.imported_from_mint if filters else None
+                "importedFromMint", filters._csv_filter() if filters else None
             ),
             deleted_at=data.get("deletedAt"),
             updated_at=data.get("updatedAt"),
@@ -383,6 +443,27 @@ class TransactionFilter:
     synced_from_institution: bool | None = None
     imported_from_mint: bool | None = None
     transaction_visibility: TransactionVisibility | None = None
+    exclude_account_ids: list[str] | None = None
+    exclude_category_ids: list[str] | None = None
+    exclude_category_group_ids: list[str] | None = None
+    exclude_merchant_ids: list[str] | None = None
+    exclude_goal_ids: list[str] | None = None
+    owner_user_ids: list[str] | None = None
+    exclude_owner_user_ids: list[str] | None = None
+    include_jointly_owned: bool | None = None
+    tag_match: TagMatch | None = None
+    imported_from_csv: bool | None = None
+
+    def _csv_filter(self) -> bool | None:
+        # The web app still uses the original Mint filter for CSV imports.
+        if self.imported_from_csv is None:
+            return self.imported_from_mint
+        if (
+            self.imported_from_mint is not None
+            and self.imported_from_mint != self.imported_from_csv
+        ):
+            raise ValueError("imported_from_csv and imported_from_mint must agree.")
+        return self.imported_from_csv
 
     def to_api(self) -> JsonDict:
         # Monarch ignores the review assignment unless needsReview is set.
@@ -392,6 +473,26 @@ class TransactionFilter:
         ):
             needs_review = True
 
+        ownership = _clean(
+            {
+                "userIds": self.owner_user_ids or None,
+                "excludeUserIds": self.exclude_owner_user_ids or None,
+                "includeJointlyOwned": self.include_jointly_owned,
+            }
+        )
+        tags: JsonDict = {"tags": self.tag_ids}
+        if self.tag_match is not None:
+            if not self.tag_ids:
+                raise ValueError("tag_match requires tag_ids.")
+            mode = TagMatch(self.tag_match)
+            if mode in (TagMatch.NOT_ANY, TagMatch.NOT_ALL):
+                tags = {
+                    "excludeTags": self.tag_ids,
+                    "excludeTagMatchMode": mode.value.removeprefix("not_"),
+                }
+            else:
+                tags["tagMatchMode"] = mode.value
+
         return _clean(
             {
                 "startDate": self.start_date,
@@ -399,11 +500,17 @@ class TransactionFilter:
                 "search": self.search,
                 "ids": self.transaction_ids,
                 "accounts": self.account_ids,
+                "excludeAccounts": self.exclude_account_ids,
                 "categories": self.category_ids,
+                "excludeCategories": self.exclude_category_ids,
                 "categoryGroups": self.category_group_ids,
+                "excludeCategoryGroups": self.exclude_category_group_ids,
                 "merchants": self.merchant_ids,
-                "tags": self.tag_ids,
+                "excludeMerchants": self.exclude_merchant_ids,
+                **tags,
                 "savingsGoals": self.goal_ids,
+                "excludeSavingsGoals": self.exclude_goal_ids,
+                "ownershipSet": ownership or None,
                 "absAmountGte": self.min_absolute_amount,
                 "absAmountLte": self.max_absolute_amount,
                 "categoryType": (
@@ -423,7 +530,7 @@ class TransactionFilter:
                 "needsReviewByUser": self.needs_review_by_user_id,
                 "needsReviewUnassigned": self.needs_review_unassigned,
                 "syncedFromInstitution": self.synced_from_institution,
-                "importedFromMint": self.imported_from_mint,
+                "importedFromMint": self._csv_filter(),
                 "transactionVisibility": (
                     self.transaction_visibility.value
                     if self.transaction_visibility is not None
@@ -435,6 +542,18 @@ class TransactionFilter:
 
 def _clean(data: JsonDict) -> JsonDict:
     return {key: value for key, value in data.items() if value is not None}
+
+
+def _change_label(value: object) -> str | None:
+    if isinstance(value, dict):
+        value = value.get("label")
+    return str(value) if value is not None else None
+
+
+def _tag_labels(values: object) -> list[str]:
+    if not isinstance(values, list):
+        return []
+    return [label for item in values if (label := _change_label(item)) is not None]
 
 
 def _first_present(data: JsonDict, *keys: str) -> int | None:

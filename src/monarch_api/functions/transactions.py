@@ -12,6 +12,7 @@ from monarch_api.types.common import JsonDict
 from monarch_api.types.transactions import (
     Transaction,
     TransactionAttachment,
+    TransactionChange,
     TransactionFilter,
     TransactionPage,
     TransactionReviewStatus,
@@ -214,6 +215,14 @@ query GetTransactionDrawer($id: UUID!, $redirectPosted: Boolean) {
 """
     + TRANSACTION_FIELDS
 )
+
+GET_TRANSACTION_HISTORY_QUERY = """
+query Web_GetTransactionDrawer($id: UUID!, $redirectPosted: Boolean) {
+  getTransaction(id: $id, redirectPosted: $redirectPosted) {
+    activityLog
+  }
+}
+"""
 
 GET_TRANSACTION_SPLITS_QUERY = (
     """
@@ -459,6 +468,34 @@ def get_transaction(
     if not isinstance(transaction, dict):
         return None
     return Transaction.from_api(transaction)
+
+
+def get_transaction_history(
+    session: AuthSession,
+    transaction_id: str,
+    *,
+    redirect_posted: bool = True,
+) -> list[TransactionChange]:
+    """Return the transaction's activity log, oldest first."""
+    data = graphql_request(
+        session,
+        "Web_GetTransactionDrawer",
+        GET_TRANSACTION_HISTORY_QUERY,
+        {"id": transaction_id, "redirectPosted": redirect_posted},
+    )
+    transaction = data.get("getTransaction")
+    if not isinstance(transaction, dict):
+        raise MonarchError("Transaction not found.")
+    entries = transaction.get("activityLog")
+    if entries is None:
+        return []
+    if not isinstance(entries, list):
+        raise MonarchError("Unexpected transaction activity log format.")
+    return [
+        TransactionChange.from_api(entry)
+        for entry in entries
+        if isinstance(entry, dict)
+    ]
 
 
 def get_transaction_splits(

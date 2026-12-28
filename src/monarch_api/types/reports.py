@@ -8,6 +8,7 @@ from monarch_api.types.common import JsonDict
 from monarch_api.types.transactions import (
     CategoryReference,
     MerchantReference,
+    TagMatch,
     TransactionFilter,
     TransactionVisibility,
 )
@@ -147,16 +148,37 @@ class SavedReport:
 def _filter_from_api(data: JsonDict) -> TransactionFilter | None:
     if not data:
         return None
+    ownership = _dict(data.get("ownershipSet"))
+    tag_ids = _ids(data.get("tags"))
+    excluded_tags = _ids(data.get("excludedTags"))
+    tag_match = None
+    if excluded_tags:
+        if tag_ids:
+            raise ValueError("A saved report cannot mix included and excluded tags.")
+        mode = data.get("excludeTagMatchMode") or "any"
+        tag_match = TagMatch(f"not_{mode}")
+    elif tag_ids and data.get("tagMatchMode"):
+        tag_match = TagMatch(data["tagMatchMode"])
+
     return TransactionFilter(
         start_date=data.get("startDate"),
         end_date=data.get("endDate"),
         search=data.get("searchQuery"),
         account_ids=_ids(data.get("accounts")),
+        exclude_account_ids=_ids(data.get("excludedAccounts")),
         category_ids=_ids(data.get("categories")),
+        exclude_category_ids=_ids(data.get("excludedCategories")),
         category_group_ids=_ids(data.get("categoryGroups")),
+        exclude_category_group_ids=_ids(data.get("excludedCategoryGroups")),
         merchant_ids=_ids(data.get("merchants")),
-        tag_ids=_ids(data.get("tags")),
+        exclude_merchant_ids=_ids(data.get("excludedMerchants")),
+        tag_ids=excluded_tags or tag_ids,
+        tag_match=tag_match,
         goal_ids=_ids(data.get("savingsGoals")),
+        exclude_goal_ids=_ids(data.get("excludedSavingsGoals")),
+        owner_user_ids=_ids(ownership.get("users")),
+        exclude_owner_user_ids=_ids(ownership.get("excludedUsers")),
+        include_jointly_owned=ownership.get("includeJointlyOwned"),
         min_absolute_amount=_float(data.get("absAmountGte")),
         max_absolute_amount=_float(data.get("absAmountLte")),
         category_type=_category_type(data.get("categoryType")),
@@ -175,6 +197,7 @@ def _filter_from_api(data: JsonDict) -> TransactionFilter | None:
         needs_review_unassigned=data.get("needsReviewUnassigned"),
         synced_from_institution=data.get("syncedFromInstitution"),
         imported_from_mint=data.get("importedFromMint"),
+        imported_from_csv=data.get("importedFromMint"),
         transaction_visibility=_transaction_visibility(data.get("transactionVisibility")),
     )
 

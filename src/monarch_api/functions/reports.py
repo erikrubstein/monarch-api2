@@ -107,10 +107,16 @@ fragment TransactionFilterSetFields on TransactionFilterSet {
     name
     icon
   }
+  excludedCategories {
+    id
+  }
   categoryGroups {
     id
     name
     type
+  }
+  excludedCategoryGroups {
+    id
   }
   accounts {
     id
@@ -118,19 +124,42 @@ fragment TransactionFilterSetFields on TransactionFilterSet {
     logoUrl
     icon
   }
+  excludedAccounts {
+    id
+  }
   merchants {
     id
     name
     logoUrl
+  }
+  excludedMerchants {
+    id
   }
   tags {
     id
     name
     color
   }
+  tagMatchMode
+  excludedTags {
+    id
+  }
+  excludeTagMatchMode
   savingsGoals {
     id
     name
+  }
+  excludedSavingsGoals {
+    id
+  }
+  ownershipSet {
+    includeJointlyOwned
+    users {
+      id
+    }
+    excludedUsers {
+      id
+    }
   }
   searchQuery
   categoryType
