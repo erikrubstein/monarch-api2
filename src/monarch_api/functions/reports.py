@@ -128,10 +128,6 @@ fragment TransactionFilterSetFields on TransactionFilterSet {
     name
     color
   }
-  goals {
-    id
-    name
-  }
   savingsGoals {
     id
     name
@@ -139,6 +135,7 @@ fragment TransactionFilterSetFields on TransactionFilterSet {
   searchQuery
   categoryType
   isUncategorized
+  isUntagged
   startDate
   endDate
   absAmountGte

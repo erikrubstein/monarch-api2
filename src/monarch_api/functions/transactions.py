@@ -430,7 +430,7 @@ def list_transactions(
         raw_transactions = []
     return TransactionPage(
         transactions=[
-            Transaction.from_api(transaction)
+            Transaction.from_api(transaction, filters=filters)
             for transaction in raw_transactions
             if isinstance(transaction, dict)
         ],

@@ -156,7 +156,7 @@ def _filter_from_api(data: JsonDict) -> TransactionFilter | None:
         category_group_ids=_ids(data.get("categoryGroups")),
         merchant_ids=_ids(data.get("merchants")),
         tag_ids=_ids(data.get("tags")),
-        goal_ids=_ids(data.get("goals")) or _ids(data.get("savingsGoals")),
+        goal_ids=_ids(data.get("savingsGoals")),
         min_absolute_amount=_float(data.get("absAmountGte")),
         max_absolute_amount=_float(data.get("absAmountLte")),
         category_type=_category_type(data.get("categoryType")),

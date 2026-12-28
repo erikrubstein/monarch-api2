@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import httpx
 
+from monarch_api._version import __version__
 from monarch_api.types.auth import AuthSession
 from monarch_api.types.common import JsonDict
 
@@ -44,7 +45,7 @@ def build_auth_headers(
         ),
         "Monarch-Client-Version": CLIENT_VERSION,
         "Origin": "https://app.monarch.com",
-        "User-Agent": "monarch-api2/0.1.0",
+        "User-Agent": f"monarch-api2/{__version__}",
     }
     if session is not None:
         headers["Authorization"] = f"Token {session.token}"

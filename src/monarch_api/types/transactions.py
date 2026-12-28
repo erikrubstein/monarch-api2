@@ -193,7 +193,9 @@ class Transaction:
     raw: JsonDict | None = None
 
     @classmethod
-    def from_api(cls, data: JsonDict) -> Transaction:
+    def from_api(
+        cls, data: JsonDict, *, filters: TransactionFilter | None = None
+    ) -> Transaction:
         merchant = MerchantReference.from_api(data.get("merchant"))
         tags = [
             tag
@@ -237,8 +239,14 @@ class Transaction:
             attachment_count=len(attachments),
             owner=User.from_api(data.get("ownedByUser")),
             is_manual=data.get("isManual"),
-            synced_from_institution=data.get("syncedFromInstitution"),
-            imported_from_mint=data.get("importedFromMint"),
+            # Monarch exposes these as filters, not fields on Transaction.
+            synced_from_institution=data.get(
+                "syncedFromInstitution",
+                filters.synced_from_institution if filters else None,
+            ),
+            imported_from_mint=data.get(
+                "importedFromMint", filters.imported_from_mint if filters else None
+            ),
             deleted_at=data.get("deletedAt"),
             updated_at=data.get("updatedAt"),
             raw=dict(data),
@@ -377,6 +385,13 @@ class TransactionFilter:
     transaction_visibility: TransactionVisibility | None = None
 
     def to_api(self) -> JsonDict:
+        # Monarch ignores the review assignment unless needsReview is set.
+        needs_review = self.needs_review
+        if needs_review is None and (
+            self.needs_review_by_user_id is not None or self.needs_review_unassigned
+        ):
+            needs_review = True
+
         return _clean(
             {
                 "startDate": self.start_date,
@@ -388,7 +403,7 @@ class TransactionFilter:
                 "categoryGroups": self.category_group_ids,
                 "merchants": self.merchant_ids,
                 "tags": self.tag_ids,
-                "goals": self.goal_ids,
+                "savingsGoals": self.goal_ids,
                 "absAmountGte": self.min_absolute_amount,
                 "absAmountLte": self.max_absolute_amount,
                 "categoryType": (
@@ -404,7 +419,7 @@ class TransactionFilter:
                 "hasNotes": self.has_notes,
                 "hasAttachments": self.has_attachments,
                 "hideFromReports": self.hide_from_reports,
-                "needsReview": self.needs_review,
+                "needsReview": needs_review,
                 "needsReviewByUser": self.needs_review_by_user_id,
                 "needsReviewUnassigned": self.needs_review_unassigned,
                 "syncedFromInstitution": self.synced_from_institution,
@@ -439,13 +454,10 @@ def _int_or_none(value: object) -> int | None:
 
 
 def _goal_reference(data: JsonDict) -> GoalReference | None:
-    direct_goal = GoalReference.from_api(data.get("goal"))
-    if direct_goal is not None:
-        return direct_goal
     savings_goal_event = data.get("savingsGoalEvent")
-    if not isinstance(savings_goal_event, dict):
-        return None
-    return GoalReference.from_api(savings_goal_event.get("goal"))
+    if isinstance(savings_goal_event, dict) and savings_goal_event.get("goal"):
+        return GoalReference.from_api(savings_goal_event["goal"])
+    return GoalReference.from_api(data.get("goal"))
 
 
 def _merchant_name(

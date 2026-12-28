@@ -142,6 +142,16 @@ All authenticated functions take `session` as their first argument.
 - `download_transaction_attachment`
 - `delete_transaction_attachment`
 
+`list_transactions` and `get_report_data` share `TransactionFilter`. Use
+`goal_ids` with IDs from `list_goals`. Setting `needs_review_by_user_id` or
+`needs_review_unassigned=True` implies `needs_review=True` unless you explicitly
+set it to `False`.
+
+Monarch supports `synced_from_institution` and `imported_from_mint` as filters
+but doesn't return them on individual transactions. Filtered lists reflect
+the requested values on each result. Otherwise, these attributes are `None`
+(unknown), not `False`.
+
 ### Receipts
 
 - `list_receipts`
