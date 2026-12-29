@@ -431,6 +431,28 @@ projected accounts from the budget selection. It does not send payments.
 - `get_household_preferences`
 - `update_household_preferences`
 
+## Compatibility Tests
+
+Install the optional test dependencies from the checkout. Ordinary test runs
+are offline; live checks require an explicit `--live` and an existing session.
+
+```bash
+pip install -e '.[test]'
+python -m pytest -q
+python -m pytest tests/live --live -q
+python -m pytest tests/live/test_transactions.py --live --session-path session.json -q
+```
+
+The default session path is `~/.config/monarch/session.json`. Live checks use
+the public read functions, including both Recurring versions. An HTTP guard
+allows only the suite's approved GraphQL queries. No login, mutations, file
+transfers, or temporary records are needed.
+
+The report groups results by API area. Missing sample data skips dependent
+checks. Contract and behavior failures identify the affected test. Session,
+connection, and rate-limit errors stop the run. The suite checks existing
+reads, not new feature discovery or write compatibility.
+
 ## Safety Notes
 
 This is an unofficial client for private backend APIs. Monarch may change
